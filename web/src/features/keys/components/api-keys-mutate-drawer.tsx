@@ -20,7 +20,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, KeyRound, Settings2, WalletCards } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { useForm, type SubmitErrorHandler } from 'react-hook-form'
+import { useForm, useWatch, type SubmitErrorHandler } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -51,6 +51,8 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Sheet,
   SheetClose,
@@ -62,9 +64,16 @@ import {
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { RelatedPolicyLink } from '@/features/system-settings/request-policies/related-policy-link'
 import { useStatus } from '@/hooks/use-status'
 import { getUserModels, getUserGroups } from '@/lib/api'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
+import { formatNumber } from '@/lib/format'
+import { handleServerError } from '@/lib/handle-server-error'
+import {
+  requireServerSuccess,
+  translateServerText,
+} from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import {
@@ -95,6 +104,11 @@ type ApiKeyMutateDrawerProps = {
   currentRow?: ApiKey
 }
 
+function batchKeyName(name: string, index: number): string {
+  if (index === 0 && name) return name
+  return `${name || 'default'}-${Math.random().toString(36).slice(2, 8)}`
+}
+
 export function ApiKeysMutateDrawer({
   open,
   onOpenChange,
@@ -107,15 +121,12 @@ export function ApiKeysMutateDrawer({
   const { status, loading: statusLoading } = useStatus()
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
-  const [initializedTarget, setInitializedTarget] = useState<string | null>(
-    null
-  )
   const defaultUseAutoGroup = status?.default_use_auto_group === true
 
   // Fetch models
   const { data: modelsData } = useQuery({
     queryKey: ['user-models'],
-    queryFn: getUserModels,
+    queryFn: async () => requireServerSuccess(await getUserModels()),
     enabled: open,
     staleTime: 0,
   })
@@ -127,7 +138,7 @@ export function ApiKeysMutateDrawer({
     isFetching: groupsFetching,
   } = useQuery({
     queryKey: ['user-groups'],
-    queryFn: getUserGroups,
+    queryFn: async () => requireServerSuccess(await getUserGroups()),
     enabled: open,
     staleTime: 0,
   })
@@ -138,7 +149,8 @@ export function ApiKeysMutateDrawer({
     isFetching: apiKeyFetching,
   } = useQuery({
     queryKey: ['api-key', currentRowId],
-    queryFn: () => getApiKey(currentRowId ?? 0),
+    queryFn: async () =>
+      requireServerSuccess(await getApiKey(currentRowId ?? 0)),
     enabled: open && isUpdate && currentRowId !== undefined,
     staleTime: 0,
   })
@@ -149,7 +161,7 @@ export function ApiKeysMutateDrawer({
     isFetching: autoGroupsFetching,
   } = useQuery({
     queryKey: ['token-auto-groups'],
-    queryFn: getTokenAutoGroups,
+    queryFn: async () => requireServerSuccess(await getTokenAutoGroups()),
     enabled: open,
     staleTime: 0,
   })
@@ -160,10 +172,10 @@ export function ApiKeysMutateDrawer({
       Object.entries(groupsData?.data || {}).map(([key, info]) => ({
         value: key,
         label: key,
-        desc: info.desc || key,
+        desc: info.desc ? translateServerText(t, info.desc) : key,
         ratio: info.ratio,
       })),
-    [groupsData]
+    [groupsData, t]
   )
   const backendHasAuto = groups.some((g) => g.value === 'auto')
   const availableAutoGroupNames = useMemo(
@@ -193,15 +205,22 @@ export function ApiKeysMutateDrawer({
     [t, maxAutoGroups]
   )
 
-  const form = useForm<ApiKeyFormValues>({
+  const form = useForm<ApiKeyFormValues & { targetId?: number }>({
     resolver: zodResolver(schema),
     defaultValues: getApiKeyFormDefaultValues(defaultUseAutoGroup),
   })
+  const targetId = currentRowId ?? 0
+  const initializedTarget = form.formState.defaultValues?.targetId
+  const isFormInitialized = initializedTarget === targetId
 
   // Load existing data when updating
   useEffect(() => {
     if (!open) {
-      setInitializedTarget(null)
+      if (initializedTarget !== undefined) {
+        form.reset(
+          getApiKeyFormDefaultValues(defaultUseAutoGroup && backendHasAuto)
+        )
+      }
       return
     }
     if (
@@ -215,24 +234,23 @@ export function ApiKeysMutateDrawer({
     if (isUpdate && (!apiKeyFetched || apiKeyFetching)) return
     if (!isUpdate && statusLoading) return
 
-    const target = isUpdate && currentRow ? `update:${currentRow.id}` : 'create'
-    if (initializedTarget === target) return
+    if (isFormInitialized) return
     if (isUpdate && currentRow) {
       if (apiKeyData?.success && apiKeyData.data) {
-        form.reset(
-          transformApiKeyToFormDefaults(
+        form.reset({
+          ...transformApiKeyToFormDefaults(
             apiKeyData.data,
             availableAutoGroupNames,
             maxAutoGroups
-          )
-        )
-        setInitializedTarget(target)
+          ),
+          targetId,
+        })
       }
     } else {
-      form.reset(
-        getApiKeyFormDefaultValues(defaultUseAutoGroup && backendHasAuto)
-      )
-      setInitializedTarget(target)
+      form.reset({
+        ...getApiKeyFormDefaultValues(defaultUseAutoGroup && backendHasAuto),
+        targetId,
+      })
     }
   }, [
     open,
@@ -251,13 +269,21 @@ export function ApiKeysMutateDrawer({
     apiKeyFetching,
     availableAutoGroupNames,
     maxAutoGroups,
+    targetId,
     initializedTarget,
+    isFormInitialized,
   ])
 
-  const formTarget =
-    isUpdate && currentRow ? `update:${currentRow.id}` : 'create'
-  const isFormInitialized = initializedTarget === formTarget
-  const selectedGroup = form.watch('group')
+  const [selectedGroup, retries, autoGroupsMode, unlimitedQuota] = useWatch({
+    control: form.control,
+    name: [
+      'group',
+      'success_priority_retries',
+      'auto_groups_mode',
+      'unlimited_quota',
+    ],
+  })
+  const successPriority = retries > 0
 
   // Correct group after groups load: if the form value is not in available groups, fall back
   useEffect(() => {
@@ -273,6 +299,7 @@ export function ApiKeysMutateDrawer({
         form.setValue('auto_groups', [])
         form.setValue('auto_groups_mode', 'inherit')
         form.setValue('cross_group_retry', false)
+        form.setValue('success_priority_retries', 0)
       }
     }
   }, [groups, form, selectedGroup])
@@ -292,7 +319,7 @@ export function ApiKeysMutateDrawer({
           onOpenChange(false)
           triggerRefresh()
         } else {
-          toast.error(result.message || t(ERROR_MESSAGES.UPDATE_FAILED))
+          handleServerError(result, t(ERROR_MESSAGES.UPDATE_FAILED))
         }
       } else {
         // Create mode - handle batch creation
@@ -302,15 +329,12 @@ export function ApiKeysMutateDrawer({
         for (let i = 0; i < count; i++) {
           const result = await createApiKey({
             ...basePayload,
-            name:
-              i === 0 && data.name
-                ? data.name
-                : `${data.name || 'default'}-${Math.random().toString(36).slice(2, 8)}`,
+            name: batchKeyName(data.name, i),
           })
           if (result.success) {
             successCount++
           } else {
-            toast.error(result.message || t(ERROR_MESSAGES.CREATE_FAILED))
+            handleServerError(result, t(ERROR_MESSAGES.CREATE_FAILED))
             break
           }
         }
@@ -325,8 +349,8 @@ export function ApiKeysMutateDrawer({
           triggerRefresh()
         }
       }
-    } catch {
-      toast.error(t(ERROR_MESSAGES.UNEXPECTED))
+    } catch (error) {
+      handleServerError(error, t(ERROR_MESSAGES.UNEXPECTED))
     } finally {
       setIsSubmitting(false)
     }
@@ -338,7 +362,7 @@ export function ApiKeysMutateDrawer({
 
   const handleSetExpiry = (months: number, days: number, hours: number) => {
     if (months === 0 && days === 0 && hours === 0) {
-      form.setValue('expired_time', undefined)
+      form.setValue('expired_time', null)
       return
     }
 
@@ -357,19 +381,9 @@ export function ApiKeysMutateDrawer({
   const quotaPlaceholder = tokensOnly
     ? t('Enter quota in tokens')
     : t('Enter quota in {{currency}}', { currency: currencyLabel })
-  const autoGroupsMode = form.watch('auto_groups_mode')
-  const unlimitedQuota = form.watch('unlimited_quota')
 
   return (
-    <Sheet
-      open={open}
-      onOpenChange={(v) => {
-        onOpenChange(v)
-        if (!v) {
-          form.reset()
-        }
-      }}
-    >
+    <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
         className={sideDrawerContentClassName('max-w-none sm:!max-w-[620px]')}
       >
@@ -433,6 +447,9 @@ export function ApiKeysMutateDrawer({
                           form.setValue('cross_group_retry', false, {
                             shouldDirty: true,
                           })
+                          form.setValue('success_priority_retries', 0, {
+                            shouldDirty: true,
+                          })
                         }}
                         placeholder={t('Select a group')}
                       />
@@ -486,6 +503,56 @@ export function ApiKeysMutateDrawer({
               {selectedGroup === 'auto' && (
                 <FormField
                   control={form.control}
+                  name='success_priority_retries'
+                  render={({ field }) => (
+                    <FormItem>
+                      <div className={sideDrawerSwitchItemClassName()}>
+                        <div className='flex flex-col gap-0.5'>
+                          <FormLabel>{t('Success priority')}</FormLabel>
+                          <FormDescription className='text-xs'>
+                            {t(
+                              'On retryable errors such as upstream 429, try another group for the same model first. Skip failed channels. The selected group’s rates apply.'
+                            )}
+                          </FormDescription>
+                        </div>
+                        <FormControl>
+                          <Switch
+                            checked={successPriority}
+                            onCheckedChange={(enabled) =>
+                              field.onChange(enabled ? 1 : 0)
+                            }
+                          />
+                        </FormControl>
+                      </div>
+                      {successPriority && (
+                        <div className='flex flex-wrap items-center gap-4'>
+                          <span className='text-sm'>
+                            {t('Maximum retries')}
+                          </span>
+                          <RadioGroup
+                            aria-label={t('Maximum retries')}
+                            className='flex w-auto gap-5'
+                            value={field.value}
+                            onValueChange={field.onChange}
+                          >
+                            {[1, 2, 3].map((count) => (
+                              <Label key={count} className='cursor-pointer'>
+                                <RadioGroupItem value={count} />
+                                {formatNumber(count)}
+                              </Label>
+                            ))}
+                          </RadioGroup>
+                        </div>
+                      )}
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              )}
+
+              {selectedGroup === 'auto' && !successPriority && (
+                <FormField
+                  control={form.control}
                   name='cross_group_retry'
                   render={({ field }) => (
                     <FormItem className={sideDrawerSwitchItemClassName()}>
@@ -497,6 +564,7 @@ export function ApiKeysMutateDrawer({
                           {t(
                             'When enabled, if channels in the current group fail, it will try channels in the next group in order.'
                           )}
+                          <RelatedPolicyLink section='routing' />
                         </FormDescription>
                       </div>
                       <FormControl>
@@ -519,8 +587,8 @@ export function ApiKeysMutateDrawer({
                     <div className='grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center'>
                       <FormControl>
                         <DateTimePicker
-                          value={field.value}
-                          onChange={field.onChange}
+                          value={field.value ?? undefined}
+                          onChange={(date) => field.onChange(date ?? null)}
                           placeholder={t('Never expires')}
                           className='min-w-0 [&_input[type=time]]:w-24 sm:[&_input[type=time]]:w-32'
                         />
@@ -741,6 +809,31 @@ export function ApiKeysMutateDrawer({
                             )}
                           </FormDescription>
                           <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    <FormField
+                      control={form.control}
+                      name='allow_user_quota_query'
+                      render={({ field }) => (
+                        <FormItem className={sideDrawerSwitchItemClassName()}>
+                          <div className='flex flex-col gap-0.5'>
+                            <FormLabel className='text-sm'>
+                              {t('Allow querying user quota')}
+                            </FormLabel>
+                            <FormDescription className='text-xs'>
+                              {t(
+                                "When enabled, this API key can be used to check your account's remaining and used quota."
+                              )}
+                            </FormDescription>
+                          </div>
+                          <FormControl>
+                            <Switch
+                              checked={field.value}
+                              onCheckedChange={field.onChange}
+                            />
+                          </FormControl>
                         </FormItem>
                       )}
                     />

@@ -16,8 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type LinkProps } from '@tanstack/react-router'
-import { type TFunction } from 'i18next'
+import type { LinkProps } from '@tanstack/react-router'
+import type { TFunction } from 'i18next'
 
 /**
  * Base navigation item type
@@ -34,13 +34,6 @@ type BaseNavItem = {
    * `useSidebarView`). Route-level guards still enforce access independently.
    */
   requiredRole?: number
-  /**
-   * Roles that should never see this item, even if they satisfy
-   * `requiredRole`. Used for roles with a narrow feature set that sits
-   * between two thresholds (e.g. a reseller role above common users but
-   * below admins, which shouldn't see general/personal items either).
-   */
-  excludedRoles?: number[]
 }
 
 /**
@@ -82,13 +75,6 @@ export type NavGroup = {
   id?: string
   title: string
   items: NavItem[]
-  /**
-   * Minimum role required to see this group at all in the sidebar. When set,
-   * the group is hidden for users whose role is below this threshold (see
-   * `useSidebarView`). Item-level `requiredRole` filtering still applies on
-   * top of this within a visible group.
-   */
-  minRole?: number
 }
 
 /**
@@ -124,6 +110,14 @@ export type SidebarViewParent = {
 }
 
 /**
+ * Counts shown next to sidebar entries, already formatted for display
+ */
+export type SidebarBadges = {
+  /** Task models whose price needs attention, on the entries leading to model pricing */
+  modelPricing?: string
+}
+
+/**
  * Nested sidebar view configuration
  *
  * A nested view replaces the root navigation when the user enters a
@@ -138,8 +132,8 @@ export type SidebarView = {
   pathPattern: RegExp
   /** Back-navigation descriptor; required for nested views */
   parent: SidebarViewParent
-  /** Nav group builder, called per render with the active translator */
-  getNavGroups: (t: TFunction) => NavGroup[]
+  /** Nav group builder, called per render with the active translator and badges */
+  getNavGroups: (t: TFunction, badges: SidebarBadges) => NavGroup[]
 }
 
 /**

@@ -2727,8 +2727,148 @@
         },
         "responses": {
           "200": {
-            "description": "成功",
-            "headers": {}
+            "description": "创建成功时返回本次新建渠道的 ID；业务失败仍使用 HTTP 200，success 为 false 且不返回 data。",
+            "headers": {},
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "success": {
+                      "type": "boolean"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "object",
+                      "description": "仅创建成功时返回，不包含渠道凭证。",
+                      "properties": {
+                        "ids": {
+                          "type": "array",
+                          "description": "本次实际新建渠道的 ID，按创建顺序排列。single 和 multi_to_single 最多创建一个渠道，batch 可创建多个；按现有规则过滤后未创建渠道时为 []。",
+                          "items": {
+                            "type": "integer"
+                          }
+                        },
+                        "id": {
+                          "type": "integer",
+                          "description": "仅本次恰好新建一个渠道时返回，与 ids[0] 相同。"
+                        },
+                        "results": {
+                          "type": "array",
+                          "description": "原始输入与新建渠道的对应关系；按输入顺序返回，不含 Key。被现有规则过滤掉的输入不返回条目；未创建渠道时为 []。multi_to_single 的多个输入会对应同一个 channel_id。",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "input_index": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "从 0 开始的原始输入位置。single 的整个 channel.key（含多行 JSON）为输入 0；batch/multi_to_single 普通 Key 与 Vertex API Key 使用原始换行分割位置；Vertex 服务账号 JSON 使用原始数组下标。下标保留被过滤空项占用的位置，不重新编号。"
+                              },
+                              "channel_id": {
+                                "type": "integer",
+                                "description": "该输入对应的本次新建渠道 ID。"
+                              }
+                            },
+                            "required": [
+                              "input_index",
+                              "channel_id"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "ids",
+                        "results"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "success",
+                    "message"
+                  ]
+                },
+                "examples": {
+                  "single": {
+                    "summary": "新建一个渠道",
+                    "value": {
+                      "success": true,
+                      "message": "",
+                      "data": {
+                        "ids": [
+                          12345
+                        ],
+                        "id": 12345,
+                        "results": [
+                          {
+                            "input_index": 0,
+                            "channel_id": 12345
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "batch": {
+                    "summary": "批量新建渠道（原始第 0、2 项为空，被过滤）",
+                    "value": {
+                      "success": true,
+                      "message": "",
+                      "data": {
+                        "ids": [
+                          12345,
+                          12346
+                        ],
+                        "results": [
+                          {
+                            "input_index": 1,
+                            "channel_id": 12345
+                          },
+                          {
+                            "input_index": 3,
+                            "channel_id": 12346
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  "empty": {
+                    "summary": "批次过滤空 Key 后未创建渠道",
+                    "value": {
+                      "success": true,
+                      "message": "",
+                      "data": {
+                        "ids": [],
+                        "results": []
+                      }
+                    }
+                  },
+                  "multi_to_single": {
+                    "summary": "多个输入合并为一个渠道（原始第 1 项为空，被过滤）",
+                    "value": {
+                      "success": true,
+                      "message": "",
+                      "data": {
+                        "ids": [
+                          12345
+                        ],
+                        "id": 12345,
+                        "results": [
+                          {
+                            "input_index": 0,
+                            "channel_id": 12345
+                          },
+                          {
+                            "input_index": 2,
+                            "channel_id": 12345
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "security": [
@@ -5405,6 +5545,25 @@
           },
           "unlimited_quota": {
             "type": "boolean"
+          },
+          "group": {
+            "type": "string",
+            "description": "设置为 auto 时可使用自动分组路由。"
+          },
+          "auto_groups": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "自动分组顺序。空数组继承全局 Auto 顺序；更新时省略则保留原配置。只使用当前用户有权访问的分组。"
+          },
+          "cross_group_retry": {
+            "type": "boolean",
+            "description": "仅对 auto 分组生效。开启后可跨分组重试。"
+          },
+          "success_priority_retries": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "仅在 group=auto 且 cross_group_retry=true 时生效。0 为原重试策略（新建默认），1–3 为成功率优先的单次请求总重试上限，不含首次调用，替代全局重试次数。可重试错误优先切到下一可用分组，同一模型不重复使用失败渠道，按实际分组计费。更新时省略保留原值；关闭跨组重试或离开 auto 时清零。"
           }
         }
       },

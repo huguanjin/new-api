@@ -114,6 +114,7 @@ func TestAddTokenPersistsOrderedAutoGroupsSnapshot(t *testing.T) {
 	user := setupTokenAutoGroupsControllerTest(t)
 	request := baseAutoTokenRequest("ordered-snapshot")
 	request["auto_groups"] = []string{"vip", "default"}
+	request["success_priority_retries"] = 2
 
 	ctx, recorder := newTokenAutoGroupsAuthenticatedContext(t, http.MethodPost, "/api/token/", request, user.Id)
 	AddToken(ctx)
@@ -129,10 +130,50 @@ func TestAddTokenPersistsOrderedAutoGroupsSnapshot(t *testing.T) {
 	getResponse := decodeAPIResponse(t, getRecorder)
 	require.True(t, getResponse.Success)
 	var data struct {
-		AutoGroups []string `json:"auto_groups"`
+		AutoGroups             []string `json:"auto_groups"`
+		SuccessPriorityRetries int      `json:"success_priority_retries"`
 	}
 	require.NoError(t, common.Unmarshal(getResponse.Data, &data))
 	assert.Equal(t, []string{"vip", "default"}, data.AutoGroups)
+	assert.Equal(t, 2, data.SuccessPriorityRetries)
+}
+
+func TestTokenSuccessPriorityRetryLimit(t *testing.T) {
+	configureTokenAutoGroupsTest(t, "5", `["default","vip"]`)
+	user := setupTokenAutoGroupsControllerTest(t)
+	request := baseAutoTokenRequest("priority")
+	for _, invalid := range []any{-1, 4, 1.5} {
+		request["success_priority_retries"] = invalid
+		ctx, recorder := newTokenAutoGroupsAuthenticatedContext(t, http.MethodPost, "/api/token/", request, user.Id)
+		AddToken(ctx)
+		require.False(t, decodeAPIResponse(t, recorder).Success)
+	}
+
+	token := seedToken(t, model.DB, user.Id, "priority", "priority-test-key")
+	request["id"] = token.Id
+	for _, test := range []struct {
+		limit      any
+		crossGroup bool
+		want       int
+	}{
+		{3, true, 3},
+		{nil, true, 3},
+		{0, true, 0},
+		{1, true, 1},
+		{nil, false, 0},
+	} {
+		request["cross_group_retry"] = test.crossGroup
+		delete(request, "success_priority_retries")
+		if test.limit != nil {
+			request["success_priority_retries"] = test.limit
+		}
+		ctx, recorder := newTokenAutoGroupsAuthenticatedContext(t, http.MethodPut, "/api/token/", request, user.Id)
+		UpdateToken(ctx)
+		require.True(t, decodeAPIResponse(t, recorder).Success)
+		var stored model.Token
+		require.NoError(t, model.DB.First(&stored, token.Id).Error)
+		assert.Equal(t, test.want, stored.SuccessPriorityRetries)
+	}
 }
 
 func TestUpdateTokenAutoGroupsTriStateAndNonAutoCleanup(t *testing.T) {
