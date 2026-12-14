@@ -51,8 +51,6 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Sheet,
   SheetClose,
@@ -64,11 +62,9 @@ import {
 } from '@/components/ui/sheet'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { RelatedPolicyLink } from '@/features/system-settings/request-policies/related-policy-link'
 import { useStatus } from '@/hooks/use-status'
 import { getUserModels, getUserGroups } from '@/lib/api'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
-import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import {
   requireServerSuccess,
@@ -91,12 +87,9 @@ import {
   transformApiKeyToFormDefaults,
 } from '../lib'
 import type { ApiKey } from '../types'
-import {
-  ApiKeyGroupCombobox,
-  type ApiKeyGroupOption,
-} from './api-key-group-combobox'
+import type { ApiKeyGroupOption } from './api-key-group-combobox'
+import { ApiKeyRoutingSection } from './api-key-routing-section'
 import { useApiKeys } from './api-keys-provider'
-import { AutoGroupOrderEditor } from './auto-group-order-editor'
 
 type ApiKeyMutateDrawerProps = {
   open: boolean
@@ -274,16 +267,10 @@ export function ApiKeysMutateDrawer({
     isFormInitialized,
   ])
 
-  const [selectedGroup, retries, autoGroupsMode, unlimitedQuota] = useWatch({
+  const [selectedGroup, unlimitedQuota] = useWatch({
     control: form.control,
-    name: [
-      'group',
-      'success_priority_retries',
-      'auto_groups_mode',
-      'unlimited_quota',
-    ],
+    name: ['group', 'unlimited_quota'],
   })
-  const successPriority = retries > 0
 
   // Correct group after groups load: if the form value is not in available groups, fall back
   useEffect(() => {
@@ -425,158 +412,6 @@ export function ApiKeysMutateDrawer({
                   </FormItem>
                 )}
               />
-
-              <FormField
-                control={form.control}
-                name='group'
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>{t('Group')}</FormLabel>
-                    <FormControl>
-                      <ApiKeyGroupCombobox
-                        options={groups}
-                        value={field.value}
-                        onValueChange={(group) => {
-                          field.onChange(group)
-                          if (group === 'auto') {
-                            form.setValue('cross_group_retry', true, {
-                              shouldDirty: true,
-                            })
-                            return
-                          }
-                          form.setValue('cross_group_retry', false, {
-                            shouldDirty: true,
-                          })
-                          form.setValue('success_priority_retries', 0, {
-                            shouldDirty: true,
-                          })
-                        }}
-                        placeholder={t('Select a group')}
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              {selectedGroup === 'auto' && (
-                <FormField
-                  control={form.control}
-                  name='auto_groups'
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{t('Auto group order')}</FormLabel>
-                      <FormDescription>
-                        {t(
-                          'Choose and order the groups this API key will try.'
-                        )}
-                      </FormDescription>
-                      <FormControl>
-                        <AutoGroupOrderEditor
-                          value={field.value}
-                          mode={autoGroupsMode}
-                          options={groups}
-                          globalOptions={globalAutoGroupOptions}
-                          maxCount={maxAutoGroups}
-                          onChange={(value) => {
-                            form.setValue('auto_groups_mode', value.mode, {
-                              shouldDirty: true,
-                              shouldValidate: false,
-                            })
-                            form.setValue(
-                              'auto_groups',
-                              value.groups.slice(0, maxAutoGroups),
-                              {
-                                shouldDirty: true,
-                                shouldValidate: true,
-                              }
-                            )
-                          }}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              )}
-
-              {selectedGroup === 'auto' && (
-                <FormField
-                  control={form.control}
-                  name='success_priority_retries'
-                  render={({ field }) => (
-                    <FormItem>
-                      <div className={sideDrawerSwitchItemClassName()}>
-                        <div className='flex flex-col gap-0.5'>
-                          <FormLabel>{t('Success priority')}</FormLabel>
-                          <FormDescription className='text-xs'>
-                            {t(
-                              'On retryable errors such as upstream 429, try another group for the same model first. Skip failed channels. The selected group’s rates apply.'
-                            )}
-                          </FormDescription>
-                        </div>
-                        <FormControl>
-                          <Switch
-                            checked={successPriority}
-                            onCheckedChange={(enabled) =>
-                              field.onChange(enabled ? 1 : 0)
-                            }
-                          />
-                        </FormControl>
-                      </div>
-                      {successPriority && (
-                        <div className='flex flex-wrap items-center gap-4'>
-                          <span className='text-sm'>
-                            {t('Maximum retries')}
-                          </span>
-                          <RadioGroup
-                            aria-label={t('Maximum retries')}
-                            className='flex w-auto gap-5'
-                            value={field.value}
-                            onValueChange={field.onChange}
-                          >
-                            {[1, 2, 3].map((count) => (
-                              <Label key={count} className='cursor-pointer'>
-                                <RadioGroupItem value={count} />
-                                {formatNumber(count)}
-                              </Label>
-                            ))}
-                          </RadioGroup>
-                        </div>
-                      )}
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-              )}
-
-              {selectedGroup === 'auto' && !successPriority && (
-                <FormField
-                  control={form.control}
-                  name='cross_group_retry'
-                  render={({ field }) => (
-                    <FormItem className={sideDrawerSwitchItemClassName()}>
-                      <div className='flex flex-col gap-0.5'>
-                        <FormLabel className='text-sm'>
-                          {t('Cross-group retry')}
-                        </FormLabel>
-                        <FormDescription className='line-clamp-2 text-xs sm:line-clamp-none'>
-                          {t(
-                            'When enabled, if channels in the current group fail, it will try channels in the next group in order.'
-                          )}
-                          <RelatedPolicyLink section='routing' />
-                        </FormDescription>
-                      </div>
-                      <FormControl>
-                        <Switch
-                          checked={!!field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-              )}
 
               <FormField
                 control={form.control}
@@ -732,6 +567,13 @@ export function ApiKeysMutateDrawer({
                 )}
               />
             </SideDrawerSection>
+
+            <ApiKeyRoutingSection
+              form={form}
+              groups={groups}
+              globalAutoGroupOptions={globalAutoGroupOptions}
+              maxAutoGroups={maxAutoGroups}
+            />
 
             <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
               <SideDrawerSection>

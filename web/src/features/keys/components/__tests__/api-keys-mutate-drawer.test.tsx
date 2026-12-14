@@ -18,15 +18,30 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import type { ReactNode } from 'react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import type { ApiKey } from '../../types'
+
+vi.mock('@tanstack/react-router', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tanstack/react-router')>()),
+  Link: (props: {
+    to: string
+    params: { section: string }
+    children: ReactNode
+  }) => (
+    <a href={props.to.replace('$section', props.params.section)}>
+      {props.children}
+    </a>
+  ),
+}))
 
 const { createInstance } = await import('i18next')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
 const { QueryClient, QueryClientProvider } =
   await import('@tanstack/react-query')
 const { api } = await import('@/lib/api')
+const { useAuthStore } = await import('@/stores/auth-store')
 const { ApiKeysProvider } = await import('../api-keys-provider')
 const { ApiKeysMutateDrawer } = await import('../api-keys-mutate-drawer')
 
@@ -50,6 +65,15 @@ const originalGet = apiClient.get
 const originalPost = apiClient.post
 let renderedDrawer: RenderedDrawer | null = null
 
+const fixedGroups = {
+  default: { desc: 'Standard access', ratio: 1 },
+  vip: { desc: 'Priority access', ratio: 2 },
+}
+const groupsWithAuto = {
+  auto: { desc: 'Automatic routing', ratio: 'auto' },
+  ...fixedGroups,
+}
+
 function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
   apiClient.get = async (url) => {
     switch (url) {
@@ -58,16 +82,7 @@ function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
       case '/api/user/models':
         return { data: { success: true, data: [] } }
       case '/api/user/self/groups':
-        return {
-          data: {
-            success: true,
-            data: {
-              auto: { desc: 'Automatic routing', ratio: 'auto' },
-              default: { desc: 'Standard access', ratio: 1 },
-              vip: { desc: 'Priority access', ratio: 2 },
-            },
-          },
-        }
+        return { data: { success: true, data: groupsWithAuto } }
       case '/api/token/auto-groups':
         return {
           data: {
@@ -87,7 +102,12 @@ function installApiFixtures(createdPayloads: Array<Record<string, unknown>>) {
   }
 }
 
-async function renderCreateDrawer(): Promise<void> {
+async function renderCreateDrawer(
+  groups: Record<
+    string,
+    { desc: string; ratio: number | string }
+  > = groupsWithAuto
+): Promise<void> {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -104,14 +124,7 @@ async function renderCreateDrawer(): Promise<void> {
   )
   queryClient.setQueryData(
     ['user-groups'],
-    {
-      success: true,
-      data: {
-        auto: { desc: 'Automatic routing', ratio: 'auto' },
-        default: { desc: 'Standard access', ratio: 1 },
-        vip: { desc: 'Priority access', ratio: 2 },
-      },
-    },
+    { success: true, data: groups },
     { updatedAt: freshAt }
   )
   queryClient.setQueryData(
@@ -200,6 +213,7 @@ afterEach(() => {
   apiClient.get = originalGet
   apiClient.post = originalPost
   localStorage.clear()
+  useAuthStore.getState().auth.setUser(null)
   if (renderedDrawer) {
     renderedDrawer.queryClient.clear()
     renderedDrawer = null
@@ -212,8 +226,7 @@ describe('API keys mutate drawer Auto group integration', () => {
     installApiFixtures(createdPayloads)
     await renderCreateDrawer()
 
-    const groupTrigger = getControlByLabel('Group')
-    expect(groupTrigger.textContent?.includes('auto')).toBe(true)
+    expect(screen.getByRole('switch', { name: 'Smart routing' })).toBeChecked()
     expect(
       document.body.textContent?.includes(
         'Using the complete global Auto order (2 groups)'
@@ -241,13 +254,14 @@ describe('API keys mutate drawer Auto group integration', () => {
     }
   })
 
-  test('enabling success priority defaults to one retry and saves the selected limit', async () => {
+  test('choosing success priority defaults to one retry and saves the selected limit', async () => {
     const user = userEvent.setup()
     const payloads: Array<Record<string, unknown>> = []
     installApiFixtures(payloads)
     await renderCreateDrawer()
 
-    const priority = screen.getByRole('switch', { name: 'Success priority' })
+    expect(screen.getByRole('radio', { name: /^Group order/ })).toBeChecked()
+    const priority = screen.getByRole('radio', { name: /^Success priority/ })
     expect(priority).not.toBeChecked()
     expect(
       screen.queryByRole('radiogroup', { name: 'Maximum retries' })
@@ -293,16 +307,28 @@ describe('API keys mutate drawer Auto group integration', () => {
     )
     expect(findButton('Restore global Auto', true).disabled).toBe(false)
 
-    const groupTrigger = getControlByLabel('Group')
-    fireEvent.click(screen.getByRole('switch', { name: 'Success priority' }))
-    selectComboboxOption(groupTrigger, 'Standard access')
+    const smartRouting = screen.getByRole('switch', { name: 'Smart routing' })
+    fireEvent.click(screen.getByRole('radio', { name: /^Success priority/ }))
+    fireEvent.click(smartRouting)
+    expect(smartRouting).not.toBeChecked()
     expect(
-      screen.queryByRole('switch', { name: 'Success priority' })
+      screen.queryByRole('radiogroup', { name: 'Routing Strategy' })
     ).toBeNull()
     expect(document.querySelector('button[aria-label="Remove vip"]')).toBe(null)
-    selectComboboxOption(groupTrigger, 'Automatic routing')
+    const groupTrigger = getControlByLabel('Group')
+    expect(groupTrigger).toHaveTextContent('Standard access')
+    fireEvent.click(groupTrigger)
     expect(
-      screen.getByRole('switch', { name: 'Success priority' })
+      [
+        ...document.querySelectorAll<HTMLElement>('[data-slot="command-item"]'),
+      ].map((option) => option.textContent)
+    ).toEqual([
+      expect.stringContaining('Standard access'),
+      expect.stringContaining('Priority access'),
+    ])
+    fireEvent.click(smartRouting)
+    expect(
+      screen.getByRole('radio', { name: /^Success priority/ })
     ).not.toBeChecked()
 
     expect(
@@ -317,6 +343,39 @@ describe('API keys mutate drawer Auto group integration', () => {
     fireEvent.click(findButton('Save changes', true))
     await waitFor(() => expect(createdPayloads).toHaveLength(1))
     expect(createdPayloads[0]?.auto_groups).toEqual(['vip'])
+  })
+})
+
+describe('API keys mutate drawer without the auto group', () => {
+  test('offers only fixed groups and saves the chosen one when auto is not user selectable', async () => {
+    const payloads: Array<Record<string, unknown>> = []
+    installApiFixtures(payloads)
+    await renderCreateDrawer(fixedGroups)
+
+    expect(screen.queryByRole('switch', { name: 'Smart routing' })).toBeNull()
+    expect(screen.queryByRole('link', { name: 'Group Pricing' })).toBeNull()
+    selectComboboxOption(getControlByLabel('Group'), 'Priority access')
+    changeInput(getControlByLabel('Name'), 'fixed')
+    fireEvent.click(findButton('Save changes', true))
+    await waitFor(() => expect(payloads).toHaveLength(1))
+    expect(payloads[0]).toMatchObject({
+      group: 'vip',
+      auto_groups: [],
+      cross_group_retry: false,
+      success_priority_retries: 0,
+    })
+  })
+
+  test('points the root user to group pricing when smart routing cannot be offered', async () => {
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'root', role: 100 })
+    installApiFixtures([])
+    await renderCreateDrawer(fixedGroups)
+
+    expect(screen.queryByRole('switch', { name: 'Smart routing' })).toBeNull()
+    expect(screen.getByRole('link', { name: 'Group Pricing' })).toHaveAttribute(
+      'href',
+      '/system-settings/billing/group-pricing'
+    )
   })
 })
 
